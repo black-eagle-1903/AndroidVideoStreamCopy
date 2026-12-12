@@ -10,4 +10,5 @@
     <string name="done">Tamam. Yeni MP4 kaydedildi.</string>
     <string name="error">Hata: %1$s</string>
     <string name="none_selected">Hiç stream seçilmedi.</string>
+    <string name="working_plain">Çalışıyor…</string>
 </resources>

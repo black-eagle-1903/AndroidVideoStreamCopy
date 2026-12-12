@@ -113,6 +113,15 @@ public class MainActivity extends Activity {
         return "video.mp4";
     }
 
+    private long querySize(Uri uri) {
+        try (Cursor c = getContentResolver().query(
+                uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) {
+        }
+        return 0;
+    }
+
     private String suggestedName() {
         String n = displayName(input);
         int dot = n.lastIndexOf('.');
@@ -179,9 +188,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < selected.length; i++) selected[i] = boxes.get(i).isChecked();
 
         setBusy(true);
+        progress.setIndeterminate(false);
         progress.setProgress(0);
         progress.setVisibility(View.VISIBLE);
-        status.setText(getString(R.string.working, 0));
+        status.setText(R.string.working_plain);
 
         new Thread(() -> {
             String msg;
@@ -246,10 +256,14 @@ public class MainActivity extends Activity {
             ByteBuffer buf = ByteBuffer.allocate(4 * 1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             long lastUi = 0;
+            long totalBytes = querySize(input);
+            long bytesRead = 0;
+            boolean indeterminateSet = false;
             while (true) {
                 buf.clear();
                 int size = ex.readSampleData(buf, 0);
                 if (size < 0) break;
+                bytesRead += size;
                 info.offset = 0;
                 info.size = size;
                 info.presentationTimeUs = ex.getSampleTime();
@@ -259,14 +273,27 @@ public class MainActivity extends Activity {
                 if (t >= 0) mux.writeSampleData(t, buf, info);
 
                 long now = System.nanoTime();
-                if (durationUs > 0 && now - lastUi > 200_000_000L) {
+                if (now - lastUi > 200_000_000L) {
                     lastUi = now;
-                    final int p = (int) Math.min(1000L,
-                            Math.max(0L, info.presentationTimeUs * 1000L / durationUs));
-                    runOnUiThread(() -> {
-                        progress.setProgress(p);
-                        status.setText(getString(R.string.working, p / 10));
-                    });
+                    int p = -1;
+                    if (durationUs > 0) {
+                        // Normal case: position in the video vs. its duration.
+                        p = (int) Math.min(1000L,
+                                Math.max(0L, info.presentationTimeUs * 1000L / durationUs));
+                    } else if (totalBytes > 0) {
+                        // Fragmented MP4 often has no duration: use bytes read vs. file size.
+                        p = (int) Math.min(990L, bytesRead * 1000L / totalBytes);
+                    }
+                    if (p >= 0) {
+                        final int fp = p;
+                        runOnUiThread(() -> {
+                            progress.setProgress(fp);
+                            status.setText(getString(R.string.working, fp / 10));
+                        });
+                    } else if (!indeterminateSet) {
+                        indeterminateSet = true;
+                        runOnUiThread(() -> progress.setIndeterminate(true));
+                    }
                 }
                 ex.advance();
             }

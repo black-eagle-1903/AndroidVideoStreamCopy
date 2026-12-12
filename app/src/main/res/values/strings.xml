@@ -10,4 +10,5 @@
     <string name="done">Done. The new MP4 has been saved.</string>
     <string name="error">Error: %1$s</string>
     <string name="none_selected">No stream selected.</string>
+    <string name="working_plain">Working…</string>
 </resources>
