@@ -11,7 +11,7 @@ players and devices can seek and play them properly.
 - Pick a video, see its streams, check the ones to copy (first video + first audio are preselected)
 - Writes the new MP4 directly to the location you choose (no temporary copy, no extra storage)
 - The save dialog opens in the source file's folder
-- Progress bar while working
+- Progress bar, completion notification and "open" button
 - No third-party libraries, very small APK
 - Requires Android 8.0 (API 26) or newer. UI in English, with Turkish translation
 

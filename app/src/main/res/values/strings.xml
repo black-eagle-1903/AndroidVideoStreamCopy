@@ -11,4 +11,8 @@
     <string name="error">Error: %1$s</string>
     <string name="none_selected">No stream selected.</string>
     <string name="working_plain">Working…</string>
+    <string name="open_btn">Open the new video</string>
+    <string name="no_player">No app found to open the video.</string>
+    <string name="notif_title">Copy finished</string>
+    <string name="channel_name">Finished copies</string>
 </resources>

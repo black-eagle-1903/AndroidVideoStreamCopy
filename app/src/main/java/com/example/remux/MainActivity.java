@@ -1,13 +1,21 @@
 package com.example.remux;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
@@ -29,13 +37,15 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final int REQ_OPEN = 1;
     private static final int REQ_SAVE = 2;
+    private static final String CHANNEL_ID = "done";
 
     private Uri input;
     private final List<CheckBox> boxes = new ArrayList<>();
     private LinearLayout trackList;
     private TextView status;
     private ProgressBar progress;
-    private Button pickBtn, saveBtn;
+    private Button pickBtn, saveBtn, openBtn;
+    private Uri lastOut;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -73,17 +83,26 @@ public class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("video/mp4");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             i.putExtra(Intent.EXTRA_TITLE, suggestedName());
             // Ask the system file picker to start in the source file's folder.
             i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, input);
             startActivityForResult(i, REQ_SAVE);
         });
 
+        openBtn = new Button(this);
+        openBtn.setText(R.string.open_btn);
+        openBtn.setVisibility(View.GONE);
+        openBtn.setOnClickListener(v -> openLast());
+
         root.addView(pickBtn);
         root.addView(status);
         root.addView(progress);
         root.addView(trackList);
         root.addView(saveBtn);
+        root.addView(openBtn);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(root);
@@ -97,7 +116,15 @@ public class MainActivity extends Activity {
             input = data.getData();
             loadTracks();
         } else if (req == REQ_SAVE) {
-            startRemux(data.getData());
+            Uri out = data.getData();
+            try {
+                // Keep access so the notification / open button can launch the file later.
+                getContentResolver().takePersistableUriPermission(out,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            startRemux(out);
         }
     }
 
@@ -111,6 +138,44 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         return "video.mp4";
+    }
+
+    private Intent viewIntent(Uri uri) {
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "video/mp4");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return i;
+    }
+
+    private void openLast() {
+        if (lastOut == null) return;
+        try {
+            startActivity(viewIntent(lastOut));
+        } catch (ActivityNotFoundException e) {
+            status.setText(R.string.no_player);
+        }
+    }
+
+    private void notifyDone(Uri out) {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                    getString(R.string.channel_name), NotificationManager.IMPORTANCE_DEFAULT));
+            Intent view = viewIntent(out);
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pi = PendingIntent.getActivity(this, 0, view,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification n = new Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_done)
+                    .setContentTitle(getString(R.string.notif_title))
+                    .setContentText(displayName(out))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(1, n);
+        } catch (Exception ignored) {
+            // Notifications are a convenience; never fail the job because of them.
+        }
     }
 
     private long querySize(Uri uri) {
@@ -132,6 +197,7 @@ public class MainActivity extends Activity {
     private void loadTracks() {
         trackList.removeAllViews();
         boxes.clear();
+        openBtn.setVisibility(View.GONE);
         saveBtn.setEnabled(false);
         progress.setVisibility(View.GONE);
         MediaExtractor ex = new MediaExtractor();
@@ -184,6 +250,12 @@ public class MainActivity extends Activity {
     }
 
     private void startRemux(final Uri out) {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 100);
+        }
+        openBtn.setVisibility(View.GONE);
         final boolean[] selected = new boolean[boxes.size()];
         for (int i = 0; i < selected.length; i++) selected[i] = boxes.get(i).isChecked();
 
@@ -195,9 +267,11 @@ public class MainActivity extends Activity {
 
         new Thread(() -> {
             String msg;
+            boolean success = false;
             try {
                 remux(out, selected);
                 msg = getString(R.string.done);
+                success = true;
             } catch (Exception e) {
                 // Remove the incomplete output file.
                 try {
@@ -208,10 +282,16 @@ public class MainActivity extends Activity {
                         ? e.getMessage() : e));
             }
             final String m = msg;
+            final boolean ok = success;
             runOnUiThread(() -> {
                 status.setText(m);
                 progress.setVisibility(View.GONE);
                 setBusy(false);
+                if (ok) {
+                    lastOut = out;
+                    openBtn.setVisibility(View.VISIBLE);
+                    notifyDone(out);
+                }
             });
         }).start();
     }

@@ -11,4 +11,8 @@
     <string name="error">Hata: %1$s</string>
     <string name="none_selected">Hiç stream seçilmedi.</string>
     <string name="working_plain">Çalışıyor…</string>
+    <string name="open_btn">Yeni videoyu aç</string>
+    <string name="no_player">Videoyu açacak uygulama bulunamadı.</string>
+    <string name="notif_title">Kopyalama tamamlandı</string>
+    <string name="channel_name">Tamamlanan kopyalar</string>
 </resources>
