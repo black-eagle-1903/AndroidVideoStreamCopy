@@ -2,22 +2,26 @@ package com.example.remux;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +34,7 @@ public class MainActivity extends Activity {
     private final List<CheckBox> boxes = new ArrayList<>();
     private LinearLayout trackList;
     private TextView status;
+    private ProgressBar progress;
     private Button pickBtn, saveBtn;
 
     @Override
@@ -42,7 +47,7 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         pickBtn = new Button(this);
-        pickBtn.setText("Video seç");
+        pickBtn.setText(R.string.pick_video);
         pickBtn.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -51,25 +56,32 @@ public class MainActivity extends Activity {
         });
 
         status = new TextView(this);
-        status.setText("Bir video seçin.");
-        status.setPadding(0, pad, 0, pad);
+        status.setText(R.string.select_prompt);
+        status.setPadding(0, pad, 0, pad / 2);
+
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setVisibility(View.GONE);
 
         trackList = new LinearLayout(this);
         trackList.setOrientation(LinearLayout.VERTICAL);
 
         saveBtn = new Button(this);
-        saveBtn.setText("Seçilenleri yeni MP4 olarak kaydet");
+        saveBtn.setText(R.string.save_btn);
         saveBtn.setEnabled(false);
         saveBtn.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("video/mp4");
-            i.putExtra(Intent.EXTRA_TITLE, "remux.mp4");
+            i.putExtra(Intent.EXTRA_TITLE, suggestedName());
+            // Ask the system file picker to start in the source file's folder.
+            i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, input);
             startActivityForResult(i, REQ_SAVE);
         });
 
         root.addView(pickBtn);
         root.addView(status);
+        root.addView(progress);
         root.addView(trackList);
         root.addView(saveBtn);
 
@@ -89,10 +101,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null) return n;
+            }
+        } catch (Exception ignored) {
+        }
+        return "video.mp4";
+    }
+
+    private String suggestedName() {
+        String n = displayName(input);
+        int dot = n.lastIndexOf('.');
+        if (dot > 0) n = n.substring(0, dot);
+        return n + "_copy.mp4";
+    }
+
     private void loadTracks() {
         trackList.removeAllViews();
         boxes.clear();
         saveBtn.setEnabled(false);
+        progress.setVisibility(View.GONE);
         MediaExtractor ex = new MediaExtractor();
         try {
             ex.setDataSource(this, input, null);
@@ -123,10 +155,10 @@ public class MainActivity extends Activity {
                 boxes.add(cb);
                 trackList.addView(cb);
             }
-            status.setText(ex.getTrackCount() + " stream bulundu. Kopyalanacakları işaretleyin.");
+            status.setText(getString(R.string.streams_found, ex.getTrackCount()));
             saveBtn.setEnabled(ex.getTrackCount() > 0);
         } catch (Exception e) {
-            status.setText("Dosya okunamadı: " + e);
+            status.setText(getString(R.string.read_error, String.valueOf(e)));
         } finally {
             ex.release();
         }
@@ -135,59 +167,85 @@ public class MainActivity extends Activity {
     private void setBusy(boolean busy) {
         pickBtn.setEnabled(!busy);
         saveBtn.setEnabled(!busy);
+        if (busy) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     private void startRemux(final Uri out) {
+        final boolean[] selected = new boolean[boxes.size()];
+        for (int i = 0; i < selected.length; i++) selected[i] = boxes.get(i).isChecked();
+
         setBusy(true);
-        status.setText("Çalışıyor…");
+        progress.setProgress(0);
+        progress.setVisibility(View.VISIBLE);
+        status.setText(getString(R.string.working, 0));
+
         new Thread(() -> {
             String msg;
-            File tmp = new File(getCacheDir(), "tmp.mp4");
             try {
-                remux(tmp);
-                copyToUri(tmp, out);
-                msg = "Tamam. Yeni MP4 kaydedildi.";
+                remux(out, selected);
+                msg = getString(R.string.done);
             } catch (Exception e) {
-                msg = "Hata: " + e;
-            } finally {
-                tmp.delete();
+                // Remove the incomplete output file.
+                try {
+                    DocumentsContract.deleteDocument(getContentResolver(), out);
+                } catch (Exception ignored) {
+                }
+                msg = getString(R.string.error, String.valueOf(e.getMessage() != null
+                        ? e.getMessage() : e));
             }
             final String m = msg;
             runOnUiThread(() -> {
                 status.setText(m);
+                progress.setVisibility(View.GONE);
                 setBusy(false);
             });
         }).start();
     }
 
-    private void remux(File tmp) throws Exception {
+    private void remux(Uri out, boolean[] selected) throws Exception {
         MediaExtractor ex = new MediaExtractor();
         MediaMuxer mux = null;
+        ParcelFileDescriptor pfd = null;
         boolean started = false;
+        boolean ok = false;
         try {
             ex.setDataSource(this, input, null);
-            mux = new MediaMuxer(tmp.getAbsolutePath(),
+            // The muxer needs a read/write, seekable descriptor.
+            pfd = getContentResolver().openFileDescriptor(out, "rw");
+            if (pfd == null) throw new IOException("Cannot open output file");
+            mux = new MediaMuxer(pfd.getFileDescriptor(),
                     MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+
             int n = ex.getTrackCount();
             int[] map = new int[n];
-            int selected = 0;
+            int count = 0;
+            long durationUs = 0;
             for (int i = 0; i < n; i++) {
                 map[i] = -1;
-                if (!boxes.get(i).isChecked()) continue;
+                if (i >= selected.length || !selected[i]) continue;
                 MediaFormat f = ex.getTrackFormat(i);
                 ex.selectTrack(i);
                 map[i] = mux.addTrack(f);
-                selected++;
+                count++;
+                if (f.containsKey(MediaFormat.KEY_DURATION)) {
+                    durationUs = Math.max(durationUs, f.getLong(MediaFormat.KEY_DURATION));
+                }
                 if (f.containsKey("rotation-degrees")) {
                     mux.setOrientationHint(f.getInteger("rotation-degrees"));
                 }
             }
-            if (selected == 0) throw new Exception("Hiç stream seçilmedi.");
+            if (count == 0) throw new Exception(getString(R.string.none_selected));
 
             mux.start();
             started = true;
+
             ByteBuffer buf = ByteBuffer.allocate(4 * 1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long lastUi = 0;
             while (true) {
                 buf.clear();
                 int size = ex.readSampleData(buf, 0);
@@ -199,26 +257,39 @@ public class MainActivity extends Activity {
                         ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
                 int t = map[ex.getSampleTrackIndex()];
                 if (t >= 0) mux.writeSampleData(t, buf, info);
+
+                long now = System.nanoTime();
+                if (durationUs > 0 && now - lastUi > 200_000_000L) {
+                    lastUi = now;
+                    final int p = (int) Math.min(1000L,
+                            Math.max(0L, info.presentationTimeUs * 1000L / durationUs));
+                    runOnUiThread(() -> {
+                        progress.setProgress(p);
+                        status.setText(getString(R.string.working, p / 10));
+                    });
+                }
                 ex.advance();
             }
+            ok = true;
         } finally {
             ex.release();
-            if (mux != null) {
+            try {
+                if (mux != null) {
+                    try {
+                        if (started) mux.stop();
+                    } finally {
+                        mux.release();
+                    }
+                }
+            } catch (RuntimeException e) {
+                if (ok) throw e; // otherwise keep the original error
+            }
+            if (pfd != null) {
                 try {
-                    if (started) mux.stop();
-                } finally {
-                    mux.release();
+                    pfd.close();
+                } catch (IOException ignored) {
                 }
             }
-        }
-    }
-
-    private void copyToUri(File src, Uri dst) throws Exception {
-        try (InputStream in = new FileInputStream(src);
-             OutputStream out = getContentResolver().openOutputStream(dst)) {
-            byte[] b = new byte[64 * 1024];
-            int r;
-            while ((r = in.read(b)) > 0) out.write(b, 0, r);
         }
     }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Android Video Stream Copy</string>
+    <string name="pick_video">Video seç</string>
+    <string name="select_prompt">Bir video dosyası seçin.</string>
+    <string name="streams_found">%1$d stream bulundu. Kopyalanacakları işaretleyin.</string>
+    <string name="read_error">Dosya okunamadı: %1$s</string>
+    <string name="save_btn">Seçilen streamleri yeni MP4\'e kopyala</string>
+    <string name="working">Çalışıyor… %1$d%%</string>
+    <string name="done">Tamam. Yeni MP4 kaydedildi.</string>
+    <string name="error">Hata: %1$s</string>
+    <string name="none_selected">Hiç stream seçilmedi.</string>
+</resources>

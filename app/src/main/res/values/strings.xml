@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Android Video Stream Copy</string>
+    <string name="pick_video">Select video</string>
+    <string name="select_prompt">Select a video file.</string>
+    <string name="streams_found">%1$d streams found. Check the ones to copy.</string>
+    <string name="read_error">Could not read file: %1$s</string>
+    <string name="save_btn">Copy selected streams to a new MP4</string>
+    <string name="working">Working… %1$d%%</string>
+    <string name="done">Done. The new MP4 has been saved.</string>
+    <string name="error">Error: %1$s</string>
+    <string name="none_selected">No stream selected.</string>
+</resources>
